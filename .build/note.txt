@@ -1,0 +1,2 @@
+此目录存放粉色版页面的分片，由 .github/workflows/assemble.yml 拼接成 index.html。
+拼接完成后请删除本目录与对应工作流。
