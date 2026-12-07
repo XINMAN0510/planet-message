@@ -37,7 +37,7 @@ button:disabled{background:#475569;cursor:not-allowed}
 // ========== 你的 Supabase 配置 ==========
 const SUPABASE_URL = "https://gqtwmzoyxzzqkfgtvzhj.supabase.co";
 const SUPABASE_KEY = "sb_publishable__eQtwM5jK1dDmO-4EXVIZw_FtCwKG_I";
-const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const planetPwdEl = document.getElementById("planetPwd");
 const enterBtn = document.getElementById("enterBtn");
@@ -86,7 +86,7 @@ sendBtn.onclick = async ()=>{
   sendBtn.disabled = true;
   const encText = encrypt(text, currentPlanet);
   const id = crypto.randomUUID();
-  const {error} = await supabase.from("messages").insert({
+  const {error} = await sb.from("messages").insert({
     id,
     planet: currentPlanet,
     ts: Date.now(),
@@ -103,7 +103,7 @@ sendBtn.onclick = async ()=>{
 
 async function loadMessages(){
   msgList.innerHTML = "";
-  const {data,error} = await supabase.from("messages")
+  const {data,error} = await sb.from("messages")
     .select("*")
     .eq("planet", currentPlanet)
     .order("ts",{asc:true});
