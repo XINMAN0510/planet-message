@@ -1,0 +1,32 @@
+name: Assemble index.html
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.build/**'
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Assemble index.html from parts
+        run: |
+          cat .build/part1.txt .build/part2.txt .build/part3.txt .build/part4.txt > /tmp/index.html
+          printf '%s' "$(cat /tmp/index.html)" > index.html
+          sha256sum index.html
+          wc -c index.html
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git commit -m "build: assemble index.html from .build parts" || echo "no changes"
+          git push
