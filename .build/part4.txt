@@ -1,0 +1,434 @@
+      del.type = "button";
+      del.className = "del";
+      del.textContent = "删除";
+      del.addEventListener("click", function () {
+        if (del.dataset.armed === "1") {
+          del.disabled = true;
+          deleteRow(state.key, m.id).then(function () {
+            state.msgs = state.msgs.filter(function (x) { return x.id !== m.id; });
+            renderList();
+            toast("已从星球上删除");
+          }).catch(function () {
+            del.disabled = false;
+            toast("删除失败，稍后再试");
+          });
+        } else {
+          del.dataset.armed = "1";
+          del.textContent = "确认删除";
+          del.classList.add("armed");
+          setTimeout(function () {
+            if (!del.isConnected) return;
+            del.dataset.armed = "0";
+            del.textContent = "删除";
+            del.classList.remove("armed");
+          }, 2600);
+        }
+      });
+      meta.appendChild(del);
+
+      card.appendChild(meta);
+
+      if (m.images && m.images.length) {
+        var gcls = m.images.length === 1 ? "one" : (m.images.length === 2 ? "two" : "many");
+        var gallery = document.createElement("div");
+        gallery.className = "gallery " + gcls;
+        m.images.forEach(function (src) {
+          var shot = document.createElement("button");
+          shot.type = "button";
+          shot.className = "shot";
+          var im = document.createElement("img");
+          im.src = src;
+          im.alt = "记录图片";
+          im.loading = "lazy";
+          shot.appendChild(im);
+          shot.addEventListener("click", function () { openLightbox(src); });
+          gallery.appendChild(shot);
+        });
+        card.appendChild(gallery);
+      }
+
+      if (m.text) {
+        var text = document.createElement("p");
+        text.className = "text";
+        text.textContent = m.text;
+        card.appendChild(text);
+      }
+
+      frag.appendChild(card);
+    });
+    list.appendChild(frag);
+  }
+
+  /* ---------------- 图片 ---------------- */
+  function loadImage(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); res(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error("decode")); };
+      img.src = url;
+    });
+  }
+  function compressFile(file) {
+    if (file.size > MAX_FILE) return Promise.reject(new Error("too-big"));
+    return loadImage(file).then(function (img) {
+      var w = img.naturalWidth || img.width;
+      var h = img.naturalHeight || img.height;
+      var scale = Math.min(1, 1200 / Math.max(w, h));
+      w = Math.max(1, Math.round(w * scale));
+      h = Math.max(1, Math.round(h * scale));
+
+      var cv = document.createElement("canvas");
+      cv.width = w;
+      cv.height = h;
+      var ctx = cv.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+
+      var q = 0.75;
+      var out = cv.toDataURL("image/jpeg", q);
+      while (out.length > 165 * 1024 && q > 0.38) {
+        q -= 0.08;
+        out = cv.toDataURL("image/jpeg", q);
+      }
+      return out;
+    });
+  }
+  function renderThumbs() {
+    var wrap = $("thumbs");
+    wrap.innerHTML = "";
+    wrap.style.display = state.pending.length ? "flex" : "none";
+    state.pending.forEach(function (src, i) {
+      var d = document.createElement("div");
+      d.className = "thumb";
+      var im = document.createElement("img");
+      im.src = src;
+      im.alt = "待发送图片";
+      var rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "rm";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "移除这张图");
+      rm.addEventListener("click", function () {
+        state.pending.splice(i, 1);
+        renderThumbs();
+        updateCount();
+      });
+      d.appendChild(im);
+      d.appendChild(rm);
+      wrap.appendChild(d);
+    });
+  }
+  function pickFiles(files) {
+    var list = Array.prototype.slice.call(files || []).filter(function (f) {
+      return f && /^image\//.test(f.type);
+    });
+    if (!list.length) { toast("只能选图片文件"); return; }
+
+    var room = MAX_IMGS - state.pending.length;
+    if (room <= 0) { toast("每条最多 " + MAX_IMGS + " 张图"); return; }
+    if (list.length > room) {
+      list = list.slice(0, room);
+      toast("每条最多 " + MAX_IMGS + " 张，多余的已忽略");
+    }
+
+    state.busy = true;
+    $("pickBtn").disabled = true;
+    $("sendBtn").disabled = true;
+
+    var chain = Promise.resolve();
+    list.forEach(function (f) {
+      chain = chain.then(function () {
+        return compressFile(f).then(function (url) {
+          state.pending.push(url);
+          renderThumbs();
+          updateCount();
+        }).catch(function (err) {
+          toast(err && err.message === "too-big" ? "单张图片请小于 25MB" : "这张图片读取失败");
+        });
+      });
+    });
+    chain.then(function () {
+      state.busy = false;
+      $("pickBtn").disabled = false;
+      updateCount();
+    });
+  }
+
+  function openLightbox(src) {
+    var box = $("lightbox");
+    box.innerHTML = "";
+    var im = document.createElement("img");
+    im.src = src;
+    im.alt = "记录图片";
+    box.appendChild(im);
+    box.classList.add("on");
+  }
+  function closeLightbox() {
+    var box = $("lightbox");
+    box.classList.remove("on");
+    box.innerHTML = "";
+  }
+
+  /* ---------------- 发送 ---------------- */
+  function updateCount() {
+    var n = $("input").value.length;
+    var extra = state.pending.length ? " · " + state.pending.length + " 张图" : "";
+    $("count").textContent = n + " / " + MAX_LEN + extra;
+    $("sendBtn").disabled = state.busy || (n === 0 && state.pending.length === 0);
+  }
+  function autoGrow() {
+    var ta = $("input");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 190) + "px";
+  }
+  function resetComposer() {
+    $("input").value = "";
+    state.pending = [];
+    renderThumbs();
+    autoGrow();
+    updateCount();
+  }
+  function submitMsg() {
+    if (state.busy) return;
+    if (!state.crypto) { toast("还没准备好，稍等一下"); return; }
+    var txt = $("input").value.trim();
+    var imgs = state.pending.slice();
+    if (!txt && !imgs.length) { toast("写点什么，或者放一张图"); $("input").focus(); return; }
+    if (txt.length > MAX_LEN) { toast("最多 " + MAX_LEN + " 字"); return; }
+
+    state.busy = true;
+    $("sendBtn").disabled = true;
+
+    var body = { t: txt };
+    if (imgs.length) body.i = imgs;
+    var ts = Date.now();
+    var id = ts.toString(36) + Math.random().toString(36).slice(2, 8);
+
+    encryptObj(state.crypto, body).then(function (enc) {
+      var row = { id: id, planet: state.key, ts: ts, iv: enc.iv, ct: enc.ct };
+      return insertRow(state.key, row).then(function () {
+        return refresh(false);
+      });
+    }).then(function () {
+      resetComposer();
+      state.busy = false;
+      updateCount();
+      toast(imgs.length ? "已记录（" + imgs.length + " 张图）" : "已记录在这颗星球上");
+      setTimeout(function () {
+        window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+      }, 60);
+    }).catch(function (err) {
+      console.error(err);
+      state.busy = false;
+      updateCount();
+      toast(USE_CLOUD ? "发送失败，检查网络后再试" : "保存失败，请重试");
+    });
+  }
+
+  /* ---------------- 复制 / 转发 ---------------- */
+  function copyText(txt, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () {
+        toast(okMsg || "已复制");
+      }).catch(function () { fallbackCopy(txt, okMsg); });
+    } else {
+      fallbackCopy(txt, okMsg);
+    }
+  }
+  function fallbackCopy(txt, okMsg) {
+    var ta = document.createElement("textarea");
+    ta.value = txt;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta);
+    toast(ok ? (okMsg || "已复制") : "复制失败，请长按选择");
+  }
+  function shareLink() {
+    return location.origin + location.pathname + "#p=" + state.key;
+  }
+  function copyAllText() {
+    if (!state.msgs.length) { toast("这颗星球上还没有记录"); return; }
+    var head = "「" + state.pwd + "」的星球 · 共 " + state.msgs.length + " 条记录";
+    var body = state.msgs.map(function (m, i) {
+      var line = "第 " + (i + 1) + " 条 · " + fullTime(m.ts);
+      var pics = (m.images && m.images.length) ? "\n〔图片 ×" + m.images.length + "〕" : "";
+      return line + "\n" + (m.text || "") + pics;
+    }).join("\n\n");
+    copyText(head + "\n\n" + body, "已复制全文");
+  }
+
+  /* ---------------- 面板 ---------------- */
+  function openSheet(title, desc) {
+    $("sheetTitle").textContent = title;
+    $("sheetDesc").textContent = desc || "";
+    $("sheetBody").innerHTML = "";
+    $("statusText").textContent = USE_CLOUD
+      ? "已连接云端：所有人共用这颗星球"
+      : "本机模式：留言只保存在这台设备";
+    $("statusDot").className = "status-dot" + (USE_CLOUD ? "" : " off");
+    $("mask").classList.add("on");
+  }
+  function closeSheet() { $("mask").classList.remove("on"); }
+  function sheetButton(label, cls, fn) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "sheet-btn" + (cls ? " " + cls : "");
+    b.textContent = label;
+    b.addEventListener("click", fn);
+    $("sheetBody").appendChild(b);
+    return b;
+  }
+
+  function openShare() {
+    if (!state.key) { toast("先进到一颗星球里"); return; }
+    var link = shareLink();
+    openSheet("把这颗星球发出去", "对方打开链接后，仍要输入你们的坐标（密码）才能看到里面的留言。");
+
+    var box = document.createElement("div");
+    box.className = "linkbox";
+    box.textContent = link;
+    $("sheetBody").appendChild(box);
+
+    sheetButton("复制链接", "main", function () {
+      copyText(link, "链接已复制，去粘贴给对方吧");
+    });
+    sheetButton("复制链接 + 坐标", "", function () {
+      copyText("我把一颗星球留给你：\n" + link + "\n坐标：" + state.pwd, "链接和坐标都复制好了");
+    });
+    if (navigator.share) {
+      sheetButton("用其他应用分享", "", function () {
+        navigator.share({ title: "星球纪", text: "我把一颗星球留给你，进来看看：", url: link }).catch(function () {});
+      });
+    }
+  }
+
+  function openMenu() {
+    if (!state.pwd) { toast("先进到一颗星球里"); return; }
+    openSheet("星球设置", "");
+    sheetButton("刷新留言", "", function () {
+      closeSheet();
+      refresh(true);
+    });
+    sheetButton("复制全部留言", "", function () {
+      closeSheet();
+      copyAllText();
+    });
+    sheetButton("换一颗星球", "warn", function () {
+      closeSheet();
+      showGate();
+    });
+  }
+
+  /* ---------------- 事件 ---------------- */
+  $("enterBtn").addEventListener("click", function () {
+    var v = normalize($("pwd").value);
+    if (!v) {
+      toast("先输入星球坐标");
+      $("gateCard").classList.add("shake");
+      setTimeout(function () { $("gateCard").classList.remove("shake"); }, 420);
+      $("pwd").focus();
+      return;
+    }
+    if (!window.crypto || !crypto.subtle) {
+      toast("请在浏览器（https）里打开");
+      return;
+    }
+    $("enterBtn").disabled = true;
+    sha256Hex(v).then(function (key) {
+      if (state.invite && key !== state.invite) {
+        $("enterBtn").disabled = false;
+        $("gateCard").classList.add("shake");
+        setTimeout(function () { $("gateCard").classList.remove("shake"); }, 420);
+        toast("坐标不对，这不是这颗星球");
+        return;
+      }
+      enterIsland(v).then(function () { $("enterBtn").disabled = false; });
+    });
+  });
+
+  $("pwd").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); $("enterBtn").click(); }
+  });
+
+  $("shareBtn").addEventListener("click", openShare);
+  $("moreBtn").addEventListener("click", openMenu);
+  $("sheetClose").addEventListener("click", closeSheet);
+  $("mask").addEventListener("click", function (e) {
+    if (e.target === $("mask")) closeSheet();
+  });
+  $("sendBtn").addEventListener("click", submitMsg);
+  $("pickBtn").addEventListener("click", function () { $("fileInput").click(); });
+  $("fileInput").addEventListener("change", function (e) {
+    pickFiles(e.target.files);
+    e.target.value = "";
+  });
+  $("lightbox").addEventListener("click", closeLightbox);
+
+  ["dragover", "drop"].forEach(function (evt) {
+    document.addEventListener(evt, function (e) {
+      if (!$("viewBoard").classList.contains("on")) return;
+      e.preventDefault();
+      if (evt === "drop" && e.dataTransfer && e.dataTransfer.files.length) {
+        pickFiles(e.dataTransfer.files);
+      }
+    });
+  });
+  document.addEventListener("paste", function (e) {
+    if (!$("viewBoard").classList.contains("on")) return;
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    var files = [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === "file" && /^image\//.test(items[i].type)) {
+        var f = items[i].getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length) { e.preventDefault(); pickFiles(files); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if ($("lightbox").classList.contains("on")) closeLightbox();
+    else if ($("mask").classList.contains("on")) closeSheet();
+  });
+
+  $("input").addEventListener("input", function () { autoGrow(); updateCount(); });
+  $("input").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitMsg(); }
+  });
+
+  /* ---------------- 初始化 ---------------- */
+  var cw = $("composerWrap");
+  function syncCompH() {
+    document.documentElement.style.setProperty("--comp-h", cw.offsetHeight + "px");
+  }
+  if (window.ResizeObserver) new ResizeObserver(syncCompH).observe(cw);
+  else window.addEventListener("resize", syncCompH);
+  syncCompH();
+
+  updateCount();
+
+  /* 邀请链接：#p=<星球标识> */
+  var hash = (location.hash || "").replace(/^#/, "");
+  if (hash.indexOf("p=") === 0) {
+    state.invite = hash.slice(2);
+    $("inviteTip").style.display = "block";
+  }
+
+  var saved = null;
+  try { saved = sessionStorage.getItem(SESSION_KEY); } catch (e) {}
+  if (saved && !state.invite) {
+    $("pwd").value = saved;
+    enterIsland(saved, true);
+  } else {
+    setTimeout(function () { $("pwd").focus({ preventScroll: true }); }, 400);
+  }
+})();
+</script>
+</body>
+</html>
