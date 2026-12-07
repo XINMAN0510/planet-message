@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星球纪留言</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+body{background:#0f172a;color:#e2e8f0;padding:16px;max-width:720px;margin:0 auto}
+h1{text-align:center;margin-bottom:20px;color:#38bdf8}
+.box{background:#111827;padding:20px;border-radius:16px;margin-bottom:16px}
+input,textarea{width:100%;padding:12px;border:1px solid #334155;border-radius:10px;background:#020617;color:#f1f5f9;margin:8px 0;font-size:16px}
+button{padding:12px 18px;border:none;border-radius:10px;background:#0284c7;color:white;font-weight:bold;cursor:pointer;margin:4px}
+button:disabled{background:#475569;cursor:not-allowed}
+.msg-item{background:#0f172a;padding:14px;border-radius:12px;margin:10px 0;border-left:4px solid #0ea5e9}
+.time{color:#94a3b8;font-size:13px;margin-top:6px}
+#msgList{margin-top:12px;max-height:500px;overflow-y:auto}
+.err{color:#fb7185}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>星球纪</h1>
+  <input id="planetPwd" placeholder="输入星球密码进入" />
+  <button id="enterBtn">进入星球</button>
+  <div id="errTip" class="err"></div>
+</div>
+
+<div id="chatBox" class="box" style="display:none">
+  <textarea id="contentInput" placeholder="写下留言..." rows="3"></textarea>
+  <button id="sendBtn">发送留言</button>
+  <div id="msgList"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ========== 你的 Supabase 配置 ==========
+const SUPABASE_URL = "https://gqtwmzoyxzzqkfgtvzhj.supabase.co";
+const SUPABASE_KEY = "sb_publishable__eQtwM5jK1dDmO-4EXVIZw_FtCwKG_I";
+const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const planetPwdEl = document.getElementById("planetPwd");
+const enterBtn = document.getElementById("enterBtn");
+const chatBox = document.getElementById("chatBox");
+const errTip = document.getElementById("errTip");
+const contentInput = document.getElementById("contentInput");
+const sendBtn = document.getElementById("sendBtn");
+const msgList = document.getElementById("msgList");
+
+let currentPlanet = "";
+
+// 简单文本加密（前端混淆，不依赖后端）
+function encrypt(text, pwd) {
+  let res = "";
+  for(let i=0;i<text.length;i++){
+    res += String.fromCharCode(text.charCodeAt(i) ^ pwd.charCodeAt(i % pwd.length));
+  }
+  return btoa(unescape(encodeURIComponent(res)));
+}
+function decrypt(enc, pwd) {
+  try{
+    const raw = decodeURIComponent(escape(atob(enc)));
+    let res = "";
+    for(let i=0;i<raw.length;i++){
+      res += String.fromCharCode(raw.charCodeAt(i) ^ pwd.charCodeAt(i % pwd.length));
+    }
+    return res;
+  }catch(e){return null;}
+}
+
+function showErr(text){errTip.textContent = text;setTimeout(()=>errTip.textContent="",3000)}
+
+enterBtn.onclick = async ()=>{
+  const pwd = planetPwdEl.value.trim();
+  if(!pwd) return showErr("请输入星球密码");
+  currentPlanet = pwd;
+  chatBox.style.display = "block";
+  enterBtn.disabled = true;
+  planetPwdEl.disabled = true;
+  await loadMessages();
+}
+
+sendBtn.onclick = async ()=>{
+  const text = contentInput.value.trim();
+  if(!text) return;
+  sendBtn.disabled = true;
+  const encText = encrypt(text, currentPlanet);
+  const id = crypto.randomUUID();
+  const {error} = await supabase.from("messages").insert({
+    id,
+    planet: currentPlanet,
+    ts: Date.now(),
+    iv: "",
+    ct: encText
+  });
+  if(error) showErr(error.message);
+  else {
+    contentInput.value = "";
+    await loadMessages();
+  }
+  sendBtn.disabled = false;
+}
+
+async function loadMessages(){
+  msgList.innerHTML = "";
+  const {data,error} = await supabase.from("messages")
+    .select("*")
+    .eq("planet", currentPlanet)
+    .order("ts",{asc:true});
+  if(error) return showErr(error.message);
+  for(const row of data){
+    const plain = decrypt(row.ct, currentPlanet);
+    if(!plain) continue;
+    const d = new Date(row.ts);
+    const div = document.createElement("div");
+    div.className = "msg-item";
+    div.innerHTML = `<div>${plain}</div><div class="time">${d.toLocaleString()}</div>`;
+    msgList.appendChild(div);
+  }
+}
+</script>
+</body>
+</html>
